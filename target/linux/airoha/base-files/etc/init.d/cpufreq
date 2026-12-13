@@ -1,0 +1,36 @@
+#!/bin/sh /etc/rc.common
+
+START=20
+USE_PROCD=1
+
+BOOST_SYSFS="/sys/devices/system/cpu/cpufreq/boost"
+
+apply_cpufreq() {
+	local boost
+
+	[ -w "$BOOST_SYSFS" ] || return 0
+
+	config_load cpufreq
+	config_get_bool boost settings boost 0
+
+	case "$boost" in
+		0|1) ;;
+		*) boost=0 ;;
+	esac
+
+	if ! printf '%s\n' "$boost" > "$BOOST_SYSFS" 2>/dev/null; then
+		logger -t cpufreq -p daemon.warning "Failed to set CPU boost=${boost} (check BL31 turbo support)"
+	fi
+}
+
+start_service() {
+	apply_cpufreq
+}
+
+reload_service() {
+	apply_cpufreq
+}
+
+service_triggers() {
+	procd_add_reload_trigger cpufreq
+}

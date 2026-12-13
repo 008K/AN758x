@@ -1,0 +1,91 @@
+From: an7581 <an7581@hotmail.com>
+Subject: [PATCH] tf-a: ecnt: add bounded 1250-1400 MHz turbo OPP states for EN7581/AN7583
+
+Preserve existing SMC OPP indices 0..14 (500..1200 MHz) 1:1 and append
+optional turbo indices 15..18 (1250, 1300, 1350, 1400 MHz; PCW 0x19..0x1c,
+POSDIV=0) for both EN7581 (AN7581) and AN7583. Add an explicit upper-bounds
+check in en7523_armpll_set(), propagate status from AVS_OP_FREQ_DYN_ADJ,
+and expose AVS_OP_GET_MAX_OPP (0xddddddd3) so Linux can safely verify BL31
+turbo support before requesting states >= 15.
+
+--- a/tf-a/plat/ecnt/en7523/include/ecnt_cpufreq.h
++++ b/tf-a/plat/ecnt/en7523/include/ecnt_cpufreq.h
+@@ -19,6 +19,10 @@
+     cpu_freq_1100M,
+     cpu_freq_1150M,
+     cpu_freq_1200M,
++    cpu_freq_1250M,
++    cpu_freq_1300M,
++    cpu_freq_1350M,
++    cpu_freq_1400M,
+ #endif
+     cpu_freq_last
+ };
+--- a/tf-a/plat/ecnt/en7523/ecnt_cpufreq.c
++++ b/tf-a/plat/ecnt/en7523/ecnt_cpufreq.c
+@@ -74,9 +74,9 @@
+ #define VAL_1               (1)
+ 
+ #if defined(TCSUPPORT_CPU_EN7581) || defined(TCSUPPORT_CPU_AN7583)
+-static unsigned char cpu_freq_config_pcw[]=     { 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E, 0x20, 0x22, 0x24, 0x26, 0x14, 0x15, 0x16, 0x17, 0x18};
+-static unsigned char cpu_freq_config_posdiv[]=  {VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_0,VAL_0,VAL_0,VAL_0,VAL_0};
+-static char *clk_src_name[]={"xtal(50MHz)","armpll(500~1200MHz)","pll1(540MHz)","pll2(400MHz)"};
++static unsigned char cpu_freq_config_pcw[]=     { 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E, 0x20, 0x22, 0x24, 0x26, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C};
++static unsigned char cpu_freq_config_posdiv[]=  {VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_0,VAL_0,VAL_0,VAL_0,VAL_0,VAL_0,VAL_0,VAL_0,VAL_0};
++static char *clk_src_name[]={"xtal(50MHz)","armpll(500~1400MHz)","pll1(540MHz)","pll2(400MHz)"};
+ #elif defined(TCSUPPORT_CPU_AN7552)
+ static unsigned char cpu_freq_config_pcw[]=     { 0x14, 0x16, 0x18, 0x1A, 0x1C, 0x1E, 0x20, 0x22, 0x24, 0x26, 0x14};
+ static unsigned char cpu_freq_config_posdiv[]=  {VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_1,VAL_0};
+@@ -87,7 +87,7 @@
+ static char *clk_src_name[]={"xtal(20/25MHz)","armpll(500~950MHz)","pll1(540MHz)","pll2(500MHz)"};
+ #endif
+ //static unsigned int  voltage_config[]         ={ 115,  115,  115,  115,  115,  115,  125,  125,  125,  125};	//YMC mark for new AVS FW
+-static unsigned int  armpll_clk_MHz[]         = {  500,  550,  600,  650,  700,  750,  800,  850,  900,  950, 1000, 1050, 1100, 1150, 1200};
++static unsigned int  armpll_clk_MHz[]         = {  500,  550,  600,  650,  700,  750,  800,  850,  900,  950, 1000, 1050, 1100, 1150, 1200, 1250, 1300, 1350, 1400};
+ 
+ static unsigned int clk_divider_config[]={0x0, 0xa, 0xb, 0x1d};
+ 
+@@ -509,6 +509,12 @@
+ int en7523_armpll_set(enum e_cpu_freq cpuFreq)
+ {
+     unsigned int val;
++
++    if ((unsigned int)cpuFreq >= (unsigned int)cpu_freq_last) {
++        printf("ERROR: cpuFreq index %u out of range (max %u)\n",
++               (unsigned int)cpuFreq, (unsigned int)(cpu_freq_last - 1));
++        return -1;
++    }
+ #if 0	//YMC mark for new AVS FW
+     AVS_STATUS_T ret;
+ 
+--- a/tf-a/plat/ecnt/common/ecnt_plat_common.h
++++ b/tf-a/plat/ecnt/common/ecnt_plat_common.h
+@@ -28,6 +28,7 @@
+ #define CPU_FREQ_OP
+ #define AVS_OP_FREQ_DYN_ADJ    (0xddddddd1)
+ #define AVS_OP_GET_FREQ    (0xddddddd2)
++#define AVS_OP_GET_MAX_OPP (0xddddddd3)
+ struct atf_arg_t {
+ 	unsigned int atf_magic;
+ 	unsigned int tee_support;
+--- a/tf-a/plat/ecnt/common/ecnt_plat_common.c
++++ b/tf-a/plat/ecnt/common/ecnt_plat_common.c
+@@ -392,13 +392,16 @@
+ 			
+ 				/* New for Freq Scaling */
+ 	    case AVS_OP_FREQ_DYN_ADJ:
+-             en7523_armpll_set(r3);
+-             return ECNT_SIP_E_NOT_SUPPORTED;
++             return en7523_armpll_set(r3) ? ECNT_SIP_E_INVALID_PARAM : ECNT_SIP_E_SUCCESS;
+ 
+ 				/* Get current clock frequency */
+ 	    case AVS_OP_GET_FREQ:	
+              oriarmpll = curr_armpll_clk_get();
+              return oriarmpll;				
++
++				/* Report maximum valid OPP index (18 = 1400 MHz on EN7581/AN7583) */
++	    case AVS_OP_GET_MAX_OPP:
++             return (uint64_t)(cpu_freq_last - 1);
+ 			
+ 		default:
+ 			printf("Warning : ecnt_avs_handler r1 not support\n");

@@ -1,0 +1,37 @@
+#!/bin/sh
+# Board-scoped wired PON/Ethernet runtime tuning for Nokia XG-040G-MD / MF:
+# 1. Disable GRO on pon0 only to prevent IPv6 PPPoE seek stalls.
+# 2. Spread QDMA / xPON IRQs across online CPU cores (4 cores on AN7581, 2 on AN7583).
+
+[ "$ACTION" = "add" ] || [ "$ACTION" = "register" ] || exit 0
+[ "$DEVICENAME" = "pon0" ] || exit 0
+
+. /lib/functions.sh
+
+board="$(board_name 2>/dev/null)"
+case "$board" in
+nokia,xg-040g-md|nokia,xg-040g-md-ubi|nokia,xg-040g-md-ubi-usb-sfp)
+	cpus=4
+	;;
+nokia,xg-040g-mf|nokia,xg-040g-mf-ubi)
+	cpus=2
+	;;
+*)
+	exit 0
+	;;
+esac
+
+if command -v ethtool >/dev/null 2>&1; then
+	ethtool -K pon0 gro off >/dev/null 2>&1 || true
+fi
+
+idx=0
+awk '/airoha|qdma|xpon|1fb50000|1fb64000/ { sub(":", "", $1); print $1 }' /proc/interrupts 2>/dev/null | \
+while read -r irq; do
+	[ -w "/proc/irq/$irq/smp_affinity" ] || continue
+	mask=$((1 << (idx % cpus)))
+	printf '%x\n' "$mask" > "/proc/irq/$irq/smp_affinity" 2>/dev/null || true
+	idx=$((idx + 1))
+done
+
+exit 0

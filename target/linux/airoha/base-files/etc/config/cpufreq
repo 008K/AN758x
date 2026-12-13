@@ -1,0 +1,4 @@
+config cpufreq 'settings'
+	# Safe default: 0 (max 1.2 GHz). Set to 1 to unlock 1.25-1.4 GHz turbo-mode
+	# (requires matching patched bl31-u-boot.fip and adequate thermal cooling).
+	option boost '0'

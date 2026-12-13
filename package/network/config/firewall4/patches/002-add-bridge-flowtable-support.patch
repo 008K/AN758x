@@ -1,0 +1,89 @@
+From: Bohdan Chubuk <chbgdn@gmail.com>
+Subject: [PATCH] firewall4: add native bridge flowtable support
+
+Generate table bridge fw4 / flowtable fb from Linux bridge ports so
+transparent L2 bridges can use Airoha PPE hardware flowtable offload.
+Only emits table bridge fw4 when bridge offload devices are present or
+an existing fb flowtable needs teardown.
+
+--- a/root/usr/share/ucode/fw4.uc
++++ b/root/usr/share/ucode/fw4.uc
+@@ -640,6 +640,42 @@
+ 		return false;
+ 	},
+ 
++	check_bridge_flowtable: function() {
++		for (let item in nft_json_command("list", "flowtables", "bridge"))
++			if (item.flowtable?.table == "fw4" && item.flowtable?.name == "fb")
++				return true;
++
++		return false;
++	},
++
++	resolve_bridge_devices: function(devices) {
++		let bridge_devs = [];
++
++		if (!length(devices))
++			return bridge_devs;
++
++		let devstatus = {};
++		let bus = ubus.connect();
++		if (bus) {
++			devstatus = bus.call("network.device", "status") || {};
++			bus.disconnect();
++		}
++
++		let dir = fs.opendir("/sys/class/net");
++		let entry;
++
++		if (dir) {
++			while ((entry = dir.read()) != null)
++				if (fs.access(`/sys/class/net/${entry}/brport`))
++					push(bridge_devs,
++						...resolve_lower_devices(devstatus, entry, false));
++
++			dir.close();
++		}
++
++		return sort(uniq(bridge_devs));
++	},
++
+ 	read_state: function() {
+ 		let fd = fs.open(STATEFILE, "r");
+ 		let state = null;
+--- a/root/usr/share/firewall4/templates/ruleset.uc
++++ b/root/usr/share/firewall4/templates/ruleset.uc
+@@ -487,4 +487,33 @@
+ 	}
+ {% fw4.includes('table-append') %}
+ }
++{% let bridge_devices = fw4.resolve_bridge_devices(flowtable_devices); %}
++{% let has_bridge_ft = fw4.check_bridge_flowtable(); %}
++{% if (length(bridge_devices) > 0 || has_bridge_ft): %}
++table bridge fw4
++flush table bridge fw4
++{% if (has_bridge_ft): %}
++delete flowtable bridge fw4 fb
++{% endif %}
++{% endif %}
++{% if (length(bridge_devices) > 0): %}
++table bridge fw4 {
++	#
++	# Bridge flowtable
++	#
++	flowtable fb {
++		hook ingress priority 0;
++		devices = {{ fw4.set(bridge_devices, true) }};
++		counter;
++{% if (fw4.default_option("flow_offloading_hw")): %}
++		flags offload;
++{% endif %}
++	}
++
++	chain forward {
++		type filter hook forward priority filter; policy accept;
++		meta l4proto { tcp, udp } flow offload @fb;
++	}
++}
++{% endif %}
+ {% fw4.includes('ruleset-append') %}

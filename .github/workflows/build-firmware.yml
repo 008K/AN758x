@@ -1,0 +1,201 @@
+name: Build OpenONU AN7581 & AN7583 Firmware (Linux 7.4 UBI .itb)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }} Fleet (Linux 7.4 .itb)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: AN7581
+            artifact: an7581
+            subtarget: an7581
+            devices: >-
+              nokia_xg-040g-md-ubi
+              nokia_xg-040g-md-ubi-usb-sfp
+              nokia_xg-040g-tf-ubi
+              gemtek_xg2010g
+              fiberhome_hg5382a
+              fiberhome_hg5585f-ct
+              fiberhome_hg5585f-cu
+              fiberhome_hg5585f-ct-usb-sfp
+              fiberhome_hg5585f-cu-usb-sfp
+              fiberhome_an4475-g2
+              znxt_zn504xg-d
+              znxt_zn515xg-d
+              unionman_ung00a
+              h3c_hm2004-du
+          - name: AN7583
+            artifact: an7583
+            subtarget: an7583
+            devices: >-
+              nokia_xg-040g-mf-ubi
+              fiberhome_hg5580a-ubi
+
+    steps:
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/lib/android \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/powershell \
+            /usr/local/share/chromium
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies (OpenWrt + Clang/LLVM + BTF)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang llvm lld dwarves flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev libelf-dev libdw-dev libzstd-dev zlib1g-dev \
+            python3-dev python3-setuptools python3-pyelftools swig rsync unzip \
+            wget curl file time xsltproc zstd xz-utils cmake ninja-build pkg-config \
+            cpio bc kmod libgnutls28-dev uuid-dev
+          clang --version
+          pahole --version || true
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          # Prevent rust/host bootstrap panic when CI=true on GitHub Actions
+          if [ -f feeds/packages/lang/rust/Makefile ]; then
+            sed -i 's/download-ci-llvm=true/download-ci-llvm=if-unchanged/g' feeds/packages/lang/rust/Makefile
+          fi
+
+      - name: Configure multi-profile target (Linux 7.4 UBI .itb only, skip U-Boot)
+        run: |
+          # Strip U-Boot ARTIFACTS in runner workspace only
+          sed -i '/^[[:space:]]*ARTIFACT\//d; /^[[:space:]]*ARTIFACTS[[:space:]]*:=/d' \
+            "target/linux/airoha/image/${{ matrix.subtarget }}.mk"
+
+          # Generate multi-profile .config with isolated per-device rootfs
+          {
+            echo "CONFIG_TARGET_airoha=y"
+            echo "CONFIG_TARGET_airoha_${{ matrix.subtarget }}=y"
+            echo "CONFIG_TARGET_MULTI_PROFILE=y"
+            echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
+            echo "CONFIG_TARGET_ROOTFS_INITRAMFS=y"
+            echo "CONFIG_TARGET_ROOTFS_SQUASHFS=y"
+            for dev in ${{ matrix.devices }}; do
+              echo "CONFIG_TARGET_DEVICE_airoha_${{ matrix.subtarget }}_DEVICE_${dev}=y"
+              echo "CONFIG_TARGET_DEVICE_PACKAGES_airoha_${{ matrix.subtarget }}_DEVICE_${dev}=\"\""
+            done
+            cat configs/common.config
+            cat configs/kernel-7.4.config
+          } > .config
+
+          make defconfig
+          # Disable uboot-airoha & TFA packages while keeping uboot-envtools intact
+          sed -i -E 's/^(CONFIG_PACKAGE_(uboot-airoha|arm-trusted-firmware|trusted-firmware-a)[^=]*)=.*/# \1 is not set/' .config
+          make defconfig
+
+          # Hard assertions before spending build time
+          grep -q '^CONFIG_TESTING_KERNEL=y$' .config
+          grep -q '^CONFIG_TARGET_MULTI_PROFILE=y$' .config
+          grep -q '^CONFIG_TARGET_PER_DEVICE_ROOTFS=y$' .config
+          for dev in ${{ matrix.devices }}; do
+            grep -q "^CONFIG_TARGET_DEVICE_airoha_${{ matrix.subtarget }}_DEVICE_${dev}=y$" .config
+          done
+
+          echo "=== Verified enabled profiles ==="
+          grep "^CONFIG_TARGET_DEVICE_airoha_${{ matrix.subtarget }}_DEVICE_.*=y$" .config
+          echo "=== Verified key options ==="
+          grep -E '^(CONFIG_TESTING_KERNEL|CONFIG_BPF_TOOLCHAIN|CONFIG_KERNEL_DEBUG_INFO_BTF|CONFIG_PACKAGE_dae=|CONFIG_PACKAGE_samba4-server=|CONFIG_PACKAGE_tailscale=|CONFIG_PACKAGE_uboot|CONFIG_PACKAGE_.*trusted-firmware)' .config || true
+
+      - name: Download source packages
+        run: |
+          make download -j8 || make download -j1 V=s
+          find dl -size -1024c -exec ls -l {} \;
+
+      - name: Compile firmware fleet (Linux 7.4)
+        run: |
+          env -u CI -u GITHUB_ACTIONS make -j$(nproc) || env -u CI -u GITHUB_ACTIONS make -j1 V=s
+          df -h
+
+      - name: Collect .itb UBI firmware images
+        run: |
+          mkdir -p release_out
+          find "bin/targets/airoha/${{ matrix.subtarget }}" -maxdepth 1 -type f -name '*.itb' -exec cp -v {} release_out/ \;
+          ls -lh release_out/
+          test -n "$(ls -A release_out/*.itb 2>/dev/null)"
+
+      - name: Upload .itb firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.artifact }}
+          path: release_out/*.itb
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release (All AN7581 & AN7583 .itb)
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download built .itb firmware
+        uses: actions/download-artifact@v4
+        with:
+          pattern: firmware-*
+          path: release_assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: release_assets
+        run: |
+          sha256sum *.itb > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v$(date -u +%Y%m%d)-r${{ github.run_number }}"
+          TITLE="OpenONU AN7581 & AN7583 Fleet (Linux 7.4 UBI .itb) - $(date -u +%Y-%m-%d)"
+          cat << 'NOTES' > release_notes.md
+          ### OpenONU Firmware Build Summary
+          - **Kernel**: Linux 7.4 (`CONFIG_TESTING_KERNEL=y`)
+          - **Format**: UBI FIT `.itb` (`sysupgrade.itb` and `recovery.itb`, U-Boot build skipped)
+          - **Features**: PON Stack, DAE eBPF/BTF, Xray TPROXY, FullCone NAT, USB 3.0 + Samba 4, WireGuard, Tailscale, OpenONU LuCI Theme (Default) + Simplified Chinese
+
+          ### Supported Targets
+          #### AN7581 (`airoha/an7581`)
+          - Nokia XG-040G-MD (`nokia_xg-040g-md-ubi` & `nokia_xg-040g-md-ubi-usb-sfp`)
+          - Nokia XG-040G-TF (`nokia_xg-040g-tf-ubi`)
+          - Gemtek XG2010G (`gemtek_xg2010g`)
+          - FiberHome HG5382A (`fiberhome_hg5382a`)
+          - FiberHome HG5585F CT/CU (`fiberhome_hg5585f-ct`, `fiberhome_hg5585f-cu`, and `-usb-sfp` variants)
+          - FiberHome AN4475-G2 (`fiberhome_an4475-g2`)
+          - ZNXT ZN504XG-D (`znxt_zn504xg-d`) & ZN515XG-D (`znxt_zn515xg-d`)
+          - UnionMan UNG00A (`unionman_ung00a`)
+          - H3C HM2004-DU (`h3c_hm2004-du`)
+
+          #### AN7583 (`airoha/an7583`)
+          - Nokia XG-040G-MF (`nokia_xg-040g-mf-ubi`)
+          - FiberHome HG5580A / HG5380A (`fiberhome_hg5580a-ubi`)
+
+          > **Note**: Always back up vendor calibration partitions (`factory` / `bosa` / `ri` / `reservearea`) and verify `SHA256SUMS.txt` before flashing.
+          NOTES
+          gh release create "$TAG" release_assets/* \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "$TITLE" \
+            --notes-file release_notes.md

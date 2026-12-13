@@ -1,0 +1,70 @@
+# Example dae configuration for Nokia XG-040G-MD / XG-040G-MF (AN7581 / AN7583)
+# Copy to /etc/dae/config.dae, chmod 0600 /etc/dae/config.dae, then enable:
+#   uci set dae.config.enabled='1' && uci commit dae && /etc/init.d/dae start
+# Note: Do NOT enable xray-tproxy at the same time as dae.
+# Note: When running dae, if direct traffic bypasses eBPF due to hardware flowtable
+# offload, disable flow_offloading_hw or keep only software/non-conflicting rules.
+
+global {
+    tproxy_port: 12345
+    tproxy_port_protect: true
+    so_mark_from_dae: 0xff
+    log_level: info
+
+    # Wired LAN bridge and auto-detected WAN (works with PPPoE pppoe-wan or DHCP pon0)
+    lan_interface: br-lan
+    wan_interface: auto
+
+    auto_config_kernel_parameter: true
+    tcp_check_url: 'http://cp.cloudflare.com,1.1.1.1,2606:4700:4700::1111'
+    tcp_check_http_method: HEAD
+    udp_check_dns: 'dns.google:53,8.8.8.8,2001:4860:4860::8888'
+    check_interval: 30s
+    check_tolerance: 50ms
+    dial_mode: domain
+    allow_insecure: false
+    tls_implementation: tls
+    utls_imitate: chrome_auto
+}
+
+subscription {
+    # my_sub: 'https://example.com/subscription'
+}
+
+node {
+    # my_node: 'vless://00000000-0000-0000-0000-000000000000@example.com:443?...'
+}
+
+dns {
+    upstream {
+        alidns: 'udp://223.5.5.5:53'
+        googledns: 'tcp+udp://8.8.8.8:53'
+    }
+    routing {
+        request {
+            qname(geosite:cn) -> alidns
+            fallback: googledns
+        }
+        response {
+            upstream(googledns) -> accept
+            ip(geoip:private) && !qname(geosite:cn) -> googledns
+            fallback: accept
+        }
+    }
+}
+
+group {
+    proxy {
+        policy: min_moving_avg
+    }
+}
+
+routing {
+    pname(NetworkManager, systemd-resolved, dnsmasq) -> must_direct
+    dip(224.0.0.0/3, 'ff00::/8') -> direct
+    dip(geoip:private) -> direct
+    dip(geoip:cn) -> direct
+    domain(geosite:cn) -> direct
+    domain(geosite:category-ads-all) -> block
+    fallback: proxy
+}
