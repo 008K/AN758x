@@ -2,6 +2,7 @@
 	import { getuid, getspnam } from 'luci.core';
 
 	const boardinfo = ubus.call('system', 'board') ?? {};
+	const is_zh = (substr(dispatcher.lang ?? '', 0, 2) == 'zh');
 
 	http.prepare_content('text/html; charset=UTF-8');
 -%}
@@ -46,7 +47,7 @@
 				</a>
 				<button type="button" class="onu-pill-btn onu-modules-trigger" id="onu-modules-btn" aria-expanded="false" aria-controls="onu-drawer">
 					<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-					<span>{{ _('Modules') }}</span>
+					<span>{{ is_zh ? '模块导航' : _('Modules') }}</span>
 				</button>
 			</div>
 
@@ -55,7 +56,7 @@
 			<div class="onu-topbar-right">
 				<button type="button" class="onu-search-pill" id="onu-search-btn" title="Ctrl+K">
 					<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-					<span class="onu-search-label">{{ _('Search') }}</span>
+					<span class="onu-search-label">{{ is_zh ? '搜索' : _('Search') }}</span>
 					<kbd>⌘K</kbd>
 				</button>
 				<button type="button" class="onu-icon-btn" id="onu-mode-toggle" title="Toggle Dark / Light Mode" aria-label="Toggle Dark / Light Mode"></button>
@@ -69,7 +70,7 @@
 		<div class="onu-drawer-head">
 			<div class="onu-drawer-search">
 				<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-				<input type="search" id="onu-search-input" placeholder="{{ _('Search modules, PON, Samba, WireGuard, Firewall...') }}" autocomplete="off" spellcheck="false">
+				<input type="search" id="onu-search-input" placeholder="{{ is_zh ? '搜索模块、PON、Samba、WireGuard、防火墙...' : _('Search modules, PON, Samba, WireGuard, Firewall...') }}" autocomplete="off" spellcheck="false">
 				<kbd class="onu-esc-hint">ESC</kbd>
 			</div>
 			<button type="button" class="onu-icon-btn onu-drawer-close" id="onu-drawer-close" aria-label="Close">
