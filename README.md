@@ -19,7 +19,8 @@
 ---
 
 **OpenONU** is a high-performance firmware distribution built on mainline OpenWrt (supporting both **Linux `7.4-rc6`** and **Linux `6.18.66` LTS**) for **Airoha AN7581 (quad-core)** and **AN7583 (dual-core)** optical network units. It integrates the `pbs05/ponwrt` XPON/GPON/EPON optical stack, latest mainline & community AN7581/AN7583 hardware patches, critical PonWrt security and stability fixes, **safe 1.4 GHz CPU `turbo-mode` scaling** (default `boost=0` at 1.2 GHz), **FullCone NAT**, **DAE v2.1.3** eBPF traffic routing engine, **USB 3.0 UASP + Samba 4 NAS**, **WireGuard & Tailscale** mesh networking, and the custom **OpenONU** frosted-glass LuCI web interface.
-
+<img width="1306" height="876" alt="Screenshot 2026-12-14 114444" src="https://github.com/user-attachments/assets/ae5d8e87-a86a-4f78-b133-6a3d9a47e145" />
+<img width="1309" height="870" alt="Screenshot 2026-12-14 114518" src="https://github.com/user-attachments/assets/a376aa11-6528-40ce-85b2-7e412ea6fee1" />
 > [!CAUTION]
 > **Always back up your original `bosa` (optical calibration), `ri` (SN/MAC identity), `factory`, or `reservearea` partitions/volumes before flashing!**
 > Losing optical calibration data will prevent the optical transceiver from registering or functioning properly.
