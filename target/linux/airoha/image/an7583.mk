@@ -116,7 +116,6 @@ define Device/fiberhome_hg5580a-ubi
 	# 不加这个包，LuCI 里没有 PON 菜单，/usr/lib/lua/luci/controller/
 	# 会是空的，只能用串口敲 ponctl。
 	#
-	# kmod-nf-conntrack-bridge 是硬件流表卸载的必要条件，不能省。
 	#
 	# fw4 会同时渲染 inet 和 bridge 两个 flowtable，bridge 那个的链上是
 	#
@@ -150,7 +149,6 @@ define Device/fiberhome_hg5580a-ubi
 	# 建起来，规则 flow add @fb / flow add @ft 正常下发。
 	DEVICE_PACKAGES := kmod-phy-motorcomm \
 		kmod-airoha-paged-bosa kmod-airoha-en7572 kmod-airoha-xpon \
-		airoha-ponctl airoha-pond fitblk luci-app-pon \
-		kmod-nf-conntrack-bridge
+		airoha-ponctl airoha-pond fitblk luci-app-pon
 endef
 TARGET_DEVICES += fiberhome_hg5580a-ubi
