@@ -21,6 +21,7 @@
 		</div>
 	</footer>
 	<script>L.require('menu-openonu')</script>
+	<script defer src="{{ media }}/openonu-toy.js"></script>
 {% endif %}
 </body>
 </html>
