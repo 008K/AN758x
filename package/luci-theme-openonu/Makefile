@@ -2,7 +2,6 @@ include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=OpenONU Theme
 LUCI_DEPENDS:=+luci-base
-PKG_PROVIDES:=luci-theme-openwrt
 PKG_LICENSE:=Apache-2.0
 PKG_VERSION:=1.0.0
 PKG_RELEASE:=1
