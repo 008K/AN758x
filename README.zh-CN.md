@@ -19,7 +19,8 @@
 ---
 
 **OpenONU** 基于主线 OpenWrt（双内核架构：**Linux `7.4-rc6` 前沿版** + **Linux `6.18.66` LTS 稳定版**，衍生自 `OpenWRT-fanboy/OpenW1700k`），完整整合 `pbs05/ponwrt` PON 协议栈、主线与社区最新 **Airoha AN7581（四核）/ AN7583（双核）** 全系 16 款光猫硬件支持、PonWrt 关键漏洞与稳定性修复、**安全 1.4 GHz CPU `turbo-mode` 超频**（默认 `boost=0` 保持 1.2 GHz）、**FullCone NAT**、**DAE v2.1.3** eBPF 高性能流量路由与分流引擎、**满速 USB 3.0 UASP + Samba 4 轻 NAS**、**WireGuard & Tailscale** 异地组网，以及全新定制的 **OpenONU** 毛玻璃弹出式选项卡 LuCI 主题，支持通过 GitHub Actions 一键并行编译并自动发布全系 UBI `.itb` 固件。
-
+<img width="1320" height="879" alt="Screenshot 2026-12-14 113944" src="https://github.com/user-attachments/assets/5314faad-570b-4e53-a41e-14320567e501" />
+<img width="1314" height="878" alt="Screenshot 2026-12-14 114006" src="https://github.com/user-attachments/assets/8c9434b7-ef4d-4d34-a177-15c3b94b02fb" />
 > [!CAUTION]
 > **刷机前务必备份原机 `bosa`（光模块校准参数）、`ri`（SN/MAC 身份信息）、`factory` 或 `reservearea` 分区/卷！**
 > 丢失光模块校准数据将导致光口无法正常发光或无法在 OLT 注册上线。
