@@ -174,7 +174,7 @@ jobs:
           ### OpenONU Firmware Build Summary
           - **Kernel**: Linux 7.4 (`CONFIG_TESTING_KERNEL=y`)
           - **Format**: UBI FIT `.itb` (`sysupgrade.itb` and `recovery.itb`, U-Boot build skipped)
-          - **Features**: PON Stack, DAE eBPF/BTF, Xray TPROXY, FullCone NAT, USB 3.0 + Samba 4, WireGuard, Tailscale, OpenONU LuCI Theme (Default) + Simplified Chinese
+          - **Features**: PON Stack, DAE eBPF/BTF, FullCone NAT, USB 3.0 + Samba 4, WireGuard, Tailscale, OpenONU LuCI Theme (Default) + Simplified Chinese
 
           ### Supported Targets
           #### AN7581 (`airoha/an7581`)

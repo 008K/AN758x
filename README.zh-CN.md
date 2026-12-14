@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="package/luci-theme-openonu/htdocs/luci-static/openonu/logo.svg" width="88" height="88" alt="OpenONU Logo" />
+<img src="package/luci-theme-openonu/htdocs/luci-static/openonu/logo_1024.png" width="88" height="88" alt="OpenONU Logo" />
 
 # OpenONU · AN758x
 
