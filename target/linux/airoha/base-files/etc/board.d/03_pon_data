@@ -80,7 +80,7 @@ gemtek,xg2010g)
 	json_close_object
 	json_close_object
 	;;
-nokia,xg-040g-md-ubi|nokia,xg-040g-tf-ubi|nokia,xg-040g-mf-ubi|nokia,xg-040g-mf)
+nokia,xg-040g-md-ubi|nokia,xg-040g-md-ubi-usb-sfp|nokia,xg-040g-md|nokia,xg-040g-tf-ubi|nokia,xg-040g-mf-ubi|nokia,xg-040g-mf)
 	identity_available=1
 	json_add_object identity
 	json_add_object targets
