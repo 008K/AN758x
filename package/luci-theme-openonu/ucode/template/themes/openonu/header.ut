@@ -92,7 +92,7 @@
 				<span class="onu-live-dot"></span>
 				<span>{{ striptags(boardinfo.hostname ?? 'OpenONU') }}</span>
 				<span class="onu-meta-sep">·</span>
-				<span class="onu-meta-model">{{ striptags(boardinfo.model ?? 'AN758x') }}</span>
+				<span class="onu-meta-model">{{ striptags(boardinfo.model ?? 'OpenONU') }}</span>
 			</div>
 			<div class="onu-drawer-actions" id="onu-drawer-actions"></div>
 		</div>

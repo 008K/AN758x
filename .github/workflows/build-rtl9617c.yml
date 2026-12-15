@@ -190,7 +190,7 @@ jobs:
           ### OpenONU RTL9617C Firmware Build Summary
           - **Kernel**: Linux 7.4-rc6 (`target/linux/rtl9617c`, all platform drivers & patches ported from `lyq1996/rtl9617c-openwrt` + `crysister/rtl9617c-immortalwrt`)
           - **Format**: FIT `.itb` (`-squashfs-sysupgrade.itb` and `-initramfs-recovery.itb`)
-          - **Hardware Stack**: 10G EPON / XG(S)-PON + BOSA DDMI, Dual-core 800 MHz Taroko MIPS PE0/PE1 (`pe-offload.bin` + `pe-radio.bin` WFO), RTL8852CE + RTL8192XBE AP firmware 0.27.112 + shared-LED, L2/L3 FE + TE 8-VoQ + POL1/POL2 + WRED, L2TP/PPTP/DS-Lite/6RD/macvlan hardware offload, Native ARM64 FXS, First-packet L7 DPI (`kmod-rtl9617c-dpi`), FullCone NAT (hashed O(1) + batched GC), DAE eBPF/BTF, Xray, Tailscale, WireGuard, Samba 4, OpenONU LuCI Theme + Simplified Chinese
+          - **Hardware Stack**: 10G EPON / XG(S)-PON + BOSA DDMI, Dual-core 800 MHz Taroko MIPS PE0/PE1 (`pe-offload.bin` + `pe-radio.bin` WFO), RTL8852CE + RTL8192XBE AP firmware 0.27.112 + shared-LED, L2/L3 FE + TE 8-VoQ + POL1/POL2 + WRED, L2TP/PPTP/DS-Lite/6RD/macvlan hardware offload, Native ARM64 FXS, First-packet L7 DPI (`kmod-rtl9617c-dpi`), FullCone NAT (hashed O(1) + batched GC), DAE eBPF/BTF, Tailscale, WireGuard, Samba 4, OpenONU LuCI Theme + Simplified Chinese
 
           ### Supported RTL9617C Devices (10 Profiles)
           | Profile | Board | Interfaces | Wireless / WFO | FXS / FTTR |
