@@ -1,0 +1,246 @@
+name: Build OpenONU ZTE PON ONU Fleet (Linux 7.4)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-zte-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ZTE ZX279133/ZX279132 PON ONU Fleet (Linux 7.4)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/lib/android \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/powershell \
+            /usr/local/share/chromium
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install build dependencies (OpenWrt + Clang/LLVM/LLD + BTF + FIT tools)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang llvm lld dwarves flex bison g++ gawk gettext git \
+            libncurses-dev libssl-dev libelf-dev libdw-dev libzstd-dev zlib1g-dev \
+            python3-dev python3-setuptools python3-pyelftools swig rsync unzip \
+            wget curl file time xsltproc zstd xz-utils cmake ninja-build pkg-config \
+            cpio bc kmod libgnutls28-dev uuid-dev device-tree-compiler u-boot-tools
+          clang --version
+          ld.lld --version
+          llvm-objcopy --version
+          pahole --version || true
+
+      - name: Update, patch, and install feeds
+        run: |
+          ./scripts/feeds update -a
+          python3 scripts/patch-feeds.py --strict
+          ./scripts/feeds update -i
+          ./scripts/feeds install -a
+
+      - name: Configure ZTE 15-ONU multi-profile fleet (Linux 7.4)
+        run: |
+          {
+            echo "CONFIG_TARGET_zte=y"
+            echo "CONFIG_TARGET_zte_zx279133=y"
+            echo "CONFIG_TARGET_MULTI_PROFILE=y"
+            echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
+
+            # Wired 2.5G + 3xGE PON ONUs (zxboot-ubi & nand-ubi)
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_star_sg350h=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_star_sg350h=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_cmdc_hx5-9salite=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_cmdc_hx5-9salite=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_skyworth_sk-d840n=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_skyworth_sk-d840n=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_skyworth_sk-d849n-cu=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_skyworth_sk-d849n-cu=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7005mv3=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005tv3=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7005tv3=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7015tv3=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7015tv3=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7015uv3b=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7015uv3b=\"\""
+
+            # Wi-Fi 6 MT7916 (WOE 0-CPU offload) & FTTR / Mesh ONUs
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7615=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7615=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615mv3=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7615mv3=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615mv30=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7615mv30=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615uv3b=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7615uv3b=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7615av5=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7615av5=\"\""
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7615v2=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7615v2=\"\""
+
+            # Wi-Fi 7 QCN9224 (ath12k) + ZX279201 10GBASE-R Companion ONU
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_g7715v5=y"
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_g7715v5=\"\""
+
+            cat configs/zte.config
+          } > .config
+
+          make defconfig
+
+          # Hard assertions before spending build time
+          assert_cfg() { grep -q "^$1$" .config || { echo "MISSING CONFIG: $1"; grep "${1%%=*}" .config || true; exit 1; }; }
+          assert_not_set() { grep -q "^# $1 is not set$" .config || ! grep -q "^$1=" .config || { echo "UNEXPECTED ENABLED CONFIG: $1"; grep "$1" .config || true; exit 1; }; }
+
+          assert_cfg 'CONFIG_TARGET_zte_zx279133=y'
+          assert_cfg 'CONFIG_LINUX_7_4=y'
+          assert_cfg 'CONFIG_TARGET_MULTI_PROFILE=y'
+          assert_cfg 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y'
+          assert_cfg 'CONFIG_TARGET_ROOTFS_INITRAMFS=y'
+          assert_cfg 'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y'
+          assert_cfg 'CONFIG_TARGET_ROOTFS_SQUASHFS=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-zte-npu=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-zte-fnoffload=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-zte-npu-pon=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-zte-direct-ge=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-npu-tun=y'
+          assert_cfg 'CONFIG_PACKAGE_zte-pon-tools=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-zte-pon=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-zte-sqm=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-zte-audit=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-zte-iptv=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-mt7915e=m'
+          assert_cfg 'CONFIG_PACKAGE_kmod-ath12k=m'
+          assert_cfg 'CONFIG_PACKAGE_ath12k-firmware-qcn9274=m'
+          assert_cfg 'CONFIG_PACKAGE_wpad-openssl=m'
+          assert_cfg 'CONFIG_PACKAGE_dnsmasq-full=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-theme-openonu=y'
+          assert_not_set 'CONFIG_PACKAGE_kmod-tun'
+          assert_not_set 'CONFIG_PACKAGE_dnsmasq'
+          assert_not_set 'CONFIG_PACKAGE_wpad-mbedtls'
+          assert_not_set 'CONFIG_PACKAGE_wpad-basic-mbedtls'
+
+          for dev in \
+            star_sg350h \
+            cmdc_hx5-9salite \
+            skyworth_sk-d840n \
+            skyworth_sk-d849n-cu \
+            zte_f7005mv3 \
+            zte_f7005tv3 \
+            zte_f7015tv3 \
+            zte_f7015uv3b \
+            zte_g7615 \
+            zte_f7615mv3 \
+            zte_f7615mv30 \
+            zte_f7615uv3b \
+            zte_g7615av5 \
+            zte_g7615v2 \
+            zte_g7715v5; do
+            assert_cfg "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y"
+          done
+
+          echo "=== Verified enabled ZTE PON ONU profiles (15) ==="
+          grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config
+          echo "=== Verified key options ==="
+          grep -E '^(CONFIG_LINUX_7_4|CONFIG_BPF_TOOLCHAIN|CONFIG_KERNEL_DEBUG_INFO_BTF|CONFIG_PACKAGE_kmod-zte-|CONFIG_PACKAGE_kmod-npu-tun|CONFIG_PACKAGE_kmod-mt7915e|CONFIG_PACKAGE_kmod-ath12k|CONFIG_PACKAGE_kmod-nft-fullcone|CONFIG_PACKAGE_dae=|CONFIG_PACKAGE_tailscale=)' .config || true
+
+      - name: Download source packages
+        run: |
+          make download -j8 || make download -j1 V=s
+          find dl -size -1024c -exec ls -l {} \;
+
+      - name: Compile ZTE 15-ONU firmware fleet (Linux 7.4)
+        run: |
+          env -u CI -u GITHUB_ACTIONS make -j$(nproc) || env -u CI -u GITHUB_ACTIONS make -j1 V=s
+          df -h
+
+      - name: Collect ZTE sysupgrade (.bin) and initramfs (.itb) firmware images
+        run: |
+          mkdir -p release_out
+          find "bin/targets/zte/zx279133" -maxdepth 1 -type f \
+            \( -name '*-squashfs-sysupgrade.bin' -o -name '*-initramfs.itb' \) \
+            -exec cp -v {} release_out/ \;
+          ls -lh release_out/
+          SYS_COUNT=$(ls -1 release_out/*-squashfs-sysupgrade.bin 2>/dev/null | wc -l)
+          INIT_COUNT=$(ls -1 release_out/*-initramfs.itb 2>/dev/null | wc -l)
+          echo "Built sysupgrade .bin count: $SYS_COUNT (expected 14; zte_f7615mv3 is Stage-1 initramfs-only)"
+          echo "Built initramfs .itb count: $INIT_COUNT (expected 15)"
+          test "$SYS_COUNT" -eq 14
+          test "$INIT_COUNT" -eq 15
+
+      - name: Upload ZTE firmware artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: firmware-zte-linux74
+          path: release_out/*
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release (All 15 ZTE PON ONUs Linux 7.4)
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download built ZTE firmware
+        uses: actions/download-artifact@v6
+        with:
+          name: firmware-zte-linux74
+          path: release_assets
+
+      - name: Generate SHA256SUMS
+        working-directory: release_assets
+        run: |
+          sha256sum *.bin *.itb > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="zte-v$(date -u +%Y%m%d)-r${{ github.run_number }}"
+          TITLE="OpenONU ZTE PON ONU Fleet (Linux 7.4-rc6) - $(date -u +%Y-%m-%d)"
+          cat << 'NOTES' > release_notes.md
+          ### OpenONU ZTE PON ONU Firmware Build Summary
+          - **Kernel**: Linux 7.4-rc6 (`target/linux/zte/zx279133`, all 90 platform patches, NPPT NPU, BTTL SEC/TRNG, PON, WOE, and 15 ONU device trees ported from `fxfall/ZWRT`)
+          - **Formats**: `*-squashfs-sysupgrade.bin` (14 flashable profiles) + `*-initramfs.itb` (all 15 RAM-boot recovery profiles; `zte_f7615mv3` is Stage-1 initramfs-only)
+          - **Hardware Stack**: Native XG-PON / XGS-PON / GPON / 10G-EPON (`/dev/zte-pon` + `zte-pond` + `zte-pon-calibrate` multi-BOSA auto-detection), NPPT NPU L2/L3/VLAN/PPPoE/NAT44/NAT66/4in6/WireGuard/IPsec/GRE/VXLAN hardware flowtable offload, Unified NPU Smart SQM v5 + 32 MiB SE-DDR, Zero-polling NPU L7 Behavior Audit (`luci-app-zte-audit`), Dedicated IPTV (Bridge / pure-fw4 OMCProxy / MSD Hub), BTTL SEC/TRNG hardware crypto (24 algorithms + `/dev/crypto` + kTLS), `kmod-npu-tun` 64-frame batched XDP TUN offload, MT7916 Wi-Fi 6 WOE 0-CPU hardware offload (`mt76`), QCN9224 Wi-Fi 7 (`ath12k` on `backports-7.2`), ZX279201 10GBASE-R companion switch & FTTR downlink OLT (`zte-fttrd`), FullCone NAT, DAE eBPF/BTF, Tailscale, WireGuard, Samba 4, OpenONU LuCI Theme + Simplified Chinese
+
+          ### Supported ZTE PON ONU Devices (15 Profiles)
+          | Profile | Board | SoC / Flash Layout | Interfaces | Wireless / Extra |
+          | --- | --- | --- | --- | --- |
+          | `star_sg350h` | STAR SG350H | ZX279133, `zxboot-ubi` | 1× 2.5G + 3× GE, 10G PON, 2× USB | Wired-only |
+          | `cmdc_hx5-9salite` | CMDC HX5-9saLite | ZX279133, `zxboot-ubi` (multi-conf) | 1× 2.5G + 3× GE, 10G PON, 2× USB | Wired-only |
+          | `skyworth_sk-d840n` | Skyworth SK-D840N | ZX279133, `zxboot-ubi` | 1× 2.5G + 3× GE, 10G PON, 2× USB | Wired-only |
+          | `skyworth_sk-d849n-cu` | Skyworth SK-D849N CU | ZX279133, `nand-ubi` | 1× 2.5G + 3× GE, 10G PON, 2× USB | Wired-only |
+          | `zte_f7005mv3` | ZTE ZXHN F7005MV3 | ZX279133, `nand-ubi` | 1× 2.5G + 3× GE, 10G PON, 2× USB | Wired-only |
+          | `zte_f7005tv3` | ZTE ZXHN F7005TV3 | ZX279133, `nand-ubi` | 1× 2.5G + 3× GE, 10G-EPON, 2× USB | Wired-only |
+          | `zte_f7015tv3` | ZTE ZXHN F7015TV3 | ZX279133, `nand-ubi` | 1× 2.5G + 3× GE, XG-PON, 2× USB | Wired-only |
+          | `zte_f7015uv3b` | ZTE ZXHN F7015UV3b | ZX279133, `nand-ubi` | 1× 2.5G + 3× GE, 10G PON, 2× USB | Wired-only |
+          | `zte_g7615` | ZTE ZXHN G7615 | ZX279132, Syzygy dual-UBI | 1× 2.5G + 3× GE, 10G PON, 2× USB | MT7916 Wi-Fi 6 (WOE) + ZTE Mesh |
+          | `zte_f7615mv3` | ZTE ZXHN F7615MV3 | ZX279133, Stage-1 initramfs-only | 1× 2.5G + 3× GE, 10G PON, 2× USB | MT7916 Wi-Fi 6 (WOE), RAM-boot `.itb` only |
+          | `zte_f7615mv30` | ZTE ZXHN F7615MV30 | ZX279133, `nand-ubi` | 1× 2.5G + 3× GE, 10G PON, 2× USB | MT7916 Wi-Fi 6 (WOE) |
+          | `zte_f7615uv3b` | ZTE ZXHN F7615UV3b | ZX279133, `nand-ubi` | 1× 2.5G + 3× GE, 10G PON, 2× USB | MT7916 Wi-Fi 6 (WOE) |
+          | `zte_g7615av5` | ZTE ZXHN G7615AV5 | ZX279133, `nand-ubi` | 1× 2.5G (ZX279201) + 3× GE, Combo PON | MT7916 Wi-Fi 6 (WOE) + FTTR OLT + Mesh + SR LEDs |
+          | `zte_g7615v2` | ZTE ZXHN G7615V2 | ZX279133, `nand-ubi` | 1× 2.5G (ZX279201) + 3× GE, 10G PON | MT7916 Wi-Fi 6 (WOE) |
+          | `zte_g7715v5` | ZTE ZXHN G7715V5 | ZX279133, `nand-ubi` | 1× 2.5G (ZX279201) + 3× GE, 10G PON | QCN9224 Wi-Fi 7 (`ath12k` dual-MAC) |
+
+          > **Note**: Always back up vendor calibration partitions (`parameter tags`, `wlan`, `usercfg`) and verify `cat /tmp/sysinfo/board_name` + `SHA256SUMS.txt` before flashing (`sysupgrade -T <image>`). For `zte_g7615` (ZX279132), Syzygy dual-UBI U-Boot is required before flashing `sysupgrade.bin`.
+          NOTES
+          gh release create "$TAG" release_assets/* \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "$TITLE" \
+            --notes-file release_notes.md
