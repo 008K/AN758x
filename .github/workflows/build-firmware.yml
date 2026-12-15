@@ -70,11 +70,12 @@ jobs:
           clang --version
           pahole --version || true
 
-      - name: Update and install feeds
+      - name: Update, patch, and install feeds
         run: |
           ./scripts/feeds update -a
-          ./scripts/feeds install -a
           python3 scripts/patch-feeds.py --strict
+          ./scripts/feeds update -i
+          ./scripts/feeds install -a
           # Prevent rust/host bootstrap panic when CI=true on GitHub Actions
           if [ -f feeds/packages/lang/rust/Makefile ]; then
             sed -i 's/download-ci-llvm=true/download-ci-llvm=if-unchanged/g' feeds/packages/lang/rust/Makefile
