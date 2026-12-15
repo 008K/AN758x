@@ -9,7 +9,6 @@ FEATURES:=audio fpu nand ramdisk squashfs
 CPU_TYPE:=cortex-a53
 
 KERNEL_PATCHVER:=7.4
-KERNEL_TESTING_PATCHVER:=7.4
 
 include $(INCLUDE_DIR)/target.mk
 DEFAULT_PACKAGES += ubi-utils nand-utils ucode-mod-uci kmod-gpio-button-hotplug fitblk
