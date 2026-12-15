@@ -454,7 +454,20 @@ def main() -> int:
             strict=args.strict,
         )
 
-    # 7e. rtl9617c_toys: restore missing BuildPackage signature on luci-app-rtl9617c-client-stats
+        # 7e. luci-app-rtl9617c-iptv-v2: rtp2httpd and msd_lite exist in ImmortalWrt
+        #     packages feed but not official OpenWrt packages; iptv-v2 already ships
+        #     its built-in rtl9617c-iptv-msd (default backend) + udpxy + omcproxy and
+        #     probes /usr/bin/{rtp2httpd,msd_lite} dynamically at runtime.
+        patch_file(
+            rtl_feed / "luci-app-rtl9617c-iptv-v2/Makefile",
+            marker="+rtl9617c-iptv-m2u-joiner +rtl9617c-iptv-msd +udpxy",
+            old="    +rtl9617c-iptv-m2u-joiner +rtl9617c-iptv-msd +rtp2httpd +msd_lite +udpxy \\\n",
+            new="    +rtl9617c-iptv-m2u-joiner +rtl9617c-iptv-msd +udpxy \\\n",
+            desc="luci-app-rtl9617c-iptv-v2 drop ImmortalWrt-only rtp2httpd/msd_lite DEPENDS",
+            strict=args.strict,
+        )
+
+    # 7f. rtl9617c_toys: restore missing BuildPackage signature on luci-app-rtl9617c-client-stats
     toys_cs_mk = root / "feeds/rtl9617c_toys/luci-app-rtl9617c-client-stats/Makefile"
     if toys_cs_mk.is_file():
         patch_file(
