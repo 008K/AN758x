@@ -1,0 +1,138 @@
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] netfilter: flowtable: tear a flow down when its next hop changes
+
+A direct xmit flow keeps the next hop's MAC that was resolved when the
+flow was created.  The neighbour entry can change afterwards, and
+packets from the other side keep the flow from timing out, so the flow
+goes on sending to the old MAC.  Hold the neighbour of each direction
+and check it in the GC step, before a flow is added and before it is
+published to hardware.
+diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
+index db072ccee..9c1d96fc6 100644
+--- a/include/net/netfilter/nf_flow_table.h
++++ b/include/net/netfilter/nf_flow_table.h
+@@ -17,6 +17,7 @@
+ struct nf_flowtable;
+ struct nf_flow_rule;
+ struct flow_offload;
++struct neighbour;
+ enum flow_offload_tuple_dir;
+ 
+ struct nf_flow_key {
+@@ -221,6 +222,7 @@ struct flow_offload {
+ 	u32					timeout;
+ 	u32					priority;
+ 	struct rcu_head				rcu_head;
++	struct neighbour			*neigh[FLOW_OFFLOAD_DIR_MAX];
+ };
+ 
+ #define NF_FLOW_TIMEOUT (30 * HZ)
+@@ -357,6 +359,7 @@ int nf_flow_table_init(struct nf_flowtable *flow_table);
+ void nf_flow_table_free(struct nf_flowtable *flow_table);
+ 
+ void flow_offload_teardown(struct flow_offload *flow);
++bool nf_flow_neigh_changed(const struct flow_offload *flow);
+ 
+ int nf_flow_table_iterate(struct nf_flowtable *flow_table,
+                       void (*iter)(struct nf_flowtable *flowtable,
+diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
+index 41abd725a..81ba9afb1 100644
+--- a/net/netfilter/nf_flow_table_core.c
++++ b/net/netfilter/nf_flow_table_core.c
+@@ -6,6 +6,8 @@
+ #include <linux/rhashtable.h>
+ #include <linux/netdevice.h>
+ #include <linux/if_vlan.h>
++#include <linux/etherdevice.h>
++#include <net/neighbour.h>
+ #include <net/ip.h>
+ #include <net/ip6_route.h>
+ #include <net/netfilter/nf_flow_table.h>
+@@ -133,6 +135,15 @@ static int flow_offload_fill_route(struct flow_offload *flow,
+ 
+ 	switch (route->tuple[dir].xmit_type) {
+ 	case FLOW_OFFLOAD_XMIT_DIRECT:
++		if (dst && dst_dev(dst) && dst_dev(dst)->type == ARPHRD_ETHER &&
++		    !route->tuple[!dir].in.has_ppp_tun &&
++		    !route->tuple[!dir].in.has_ip_tun &&
++		    !route->tuple[!dir].in.num_tuns) {
++			flow->neigh[dir] = dst_neigh_lookup(dst,
++				&flow->ct->tuplehash[!dir].tuple.src.u3);
++			if (!flow->neigh[dir])
++				__set_bit(NF_FLOW_TEARDOWN, &flow->flags);
++		}
+ 		if (route->tuple[!dir].in.num_tuns) {
+ 			flow_tuple->dst_cache = dst;
+ 			flow_tuple->dst_cookie =
+@@ -271,7 +282,11 @@ static void flow_offload_route_release(struct flow_offload *flow)
+ static void flow_offload_free_rcu(struct rcu_head *rcu_head)
+ {
+ 	struct flow_offload *flow = container_of(rcu_head, struct flow_offload, rcu_head);
++	unsigned int dir;
+ 
++	for (dir = 0; dir < FLOW_OFFLOAD_DIR_MAX; dir++)
++		if (flow->neigh[dir])
++			neigh_release(flow->neigh[dir]);
+ 	nf_ct_put(flow->ct);
+ 	kfree(flow);
+ }
+@@ -342,10 +357,35 @@ unsigned long flow_offload_get_timeout(struct flow_offload *flow)
+ 	return timeout;
+ }
+ 
++bool nf_flow_neigh_changed(const struct flow_offload *flow)
++{
++	unsigned int dir;
++
++	for (dir = 0; dir < FLOW_OFFLOAD_DIR_MAX; dir++) {
++		const struct neighbour *neigh = flow->neigh[dir];
++		u8 address[MAX_ADDR_LEN] __aligned(2);
++
++		if (!neigh)
++			continue;
++		if (READ_ONCE(neigh->dead) ||
++		    !(READ_ONCE(neigh->nud_state) & NUD_VALID))
++			return true;
++		neigh_ha_snapshot(address, neigh, neigh->dev);
++		if (!ether_addr_equal(address, flow->tuplehash[dir].tuple.out.h_dest))
++			return true;
++	}
++
++	return false;
++}
++
+ int flow_offload_add(struct nf_flowtable *flow_table, struct flow_offload *flow)
+ {
+ 	int err;
+ 
++	if (test_bit(NF_FLOW_TEARDOWN, &flow->flags) ||
++	    nf_flow_neigh_changed(flow))
++		return -EAGAIN;
++
+ 	flow->timeout = nf_flowtable_time_stamp + flow_offload_get_timeout(flow);
+ 
+ 	err = rhashtable_insert_fast(&flow_table->rhashtable,
+@@ -633,6 +673,7 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+ 
+ 	if (nf_flow_has_expired(flow) ||
+ 	    nf_ct_is_dying(flow->ct) ||
++	    nf_flow_neigh_changed(flow) ||
+ 	    !nf_flow_dst_valid(flow_table, flow, FLOW_OFFLOAD_DIR_ORIGINAL) ||
+ 	    !nf_flow_dst_valid(flow_table, flow, FLOW_OFFLOAD_DIR_REPLY) ||
+ 	    nf_flow_custom_gc(flow_table, flow)) {
+diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
+index dc935db81..946d58759 100644
+--- a/net/netfilter/nf_flow_table_offload.c
++++ b/net/netfilter/nf_flow_table_offload.c
+@@ -1176,6 +1176,11 @@ static void flow_offload_work_add(struct flow_offload_work *offload)
+ 	struct nf_flow_rule *flow_rule[FLOW_OFFLOAD_DIR_MAX];
+ 	int err;
+ 
++	if (nf_flow_neigh_changed(offload->flow)) {
++		flow_offload_teardown(offload->flow);
++		return;
++	}
++
+ 	err = nf_flow_offload_alloc(offload, flow_rule);
+ 	if (err < 0) {
+ 		if (offload->flow->tuplehash[FLOW_OFFLOAD_DIR_ORIGINAL].tuple.has_ppp_tun ||

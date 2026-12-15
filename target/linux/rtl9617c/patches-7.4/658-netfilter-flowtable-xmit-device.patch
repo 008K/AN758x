@@ -1,0 +1,108 @@
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] netfilter: flowtable: transmit through the topmost ethernet device
+
+A macvlan that reports its forward path resolves to the port underneath,
+and only VLAN and PPPoE entries pick the device the software path
+transmits through, so the flow ends up transmitting through that port.
+The flow then carries nothing of the macvlan: nothing tears it down when
+the macvlan goes away, and a software flowtable builds the ethernet
+header from the port's address instead of the macvlan's.
+
+An ethernet entry followed by another one forwards through a device
+below it.  Use it as the transmit device, the way the VLAN or PPPoE
+entry above it is used, and leave the hardware entry on the port.  The
+teardown of flows bound to a netdevice already looks at out.ifindex.
+If a bridge already sits above such an intermediate ethernet device,
+bail out instead of letting FDB GC repeatedly tear down the flow when
+hw_outdev is not the bridge port.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
+index 33d7e1b02..db072ccee 100644
+--- a/include/net/netfilter/nf_flow_table.h
++++ b/include/net/netfilter/nf_flow_table.h
+@@ -176,6 +176,7 @@ struct flow_offload_tuple {
+ 		};
+ 		struct {
+ 			u32		ifidx;
++			u32		upper_ifidx;
+ 			u8		h_source[ETH_ALEN];
+ 			u8		h_dest[ETH_ALEN];
+ 		} out;
+@@ -255,6 +256,7 @@ struct nf_flow_route {
+ 		struct {
+ 			u32			ifindex;
+ 			u32			hw_ifindex;
++			u32			upper_ifindex;
+ 			u8			h_source[ETH_ALEN];
+ 			u8			h_dest[ETH_ALEN];
+ 			u8			needs_gso_segment:1,
+diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
+index e672f1b80..41abd725a 100644
+--- a/net/netfilter/nf_flow_table_core.c
++++ b/net/netfilter/nf_flow_table_core.c
+@@ -145,6 +145,7 @@ static int flow_offload_fill_route(struct flow_offload *flow,
+ 		memcpy(flow_tuple->out.h_source, route->tuple[dir].out.h_source,
+ 		       ETH_ALEN);
+ 		flow_tuple->out.ifidx = route->tuple[dir].out.ifindex;
++		flow_tuple->out.upper_ifidx = route->tuple[dir].out.upper_ifindex;
+ 		flow_tuple->bridge_path = route->tuple[dir].out.bridge_path;
+ 		flow_tuple->bridge_vlan = route->tuple[dir].out.bridge_vlan;
+ 		flow_tuple->port_vlans = route->tuple[dir].out.port_vlans;
+@@ -802,7 +803,9 @@ static bool nf_flow_tuple_uses_dev(const struct flow_offload_tuple *tuple,
+ 	case FLOW_OFFLOAD_XMIT_XFRM:
+ 		return tuple->dst_cache && tuple->dst_cache->dev == dev;
+ 	case FLOW_OFFLOAD_XMIT_DIRECT:
+-		return tuple->out.ifidx == dev->ifindex;
++		return tuple->out.ifidx == dev->ifindex ||
++		       (tuple->out.upper_ifidx &&
++			tuple->out.upper_ifidx == dev->ifindex);
+ 	default:
+ 		return false;
+ 	}
+diff --git a/net/netfilter/nf_flow_table_path.c b/net/netfilter/nf_flow_table_path.c
+index fcac5a36c..2c26ca5f7 100644
+--- a/net/netfilter/nf_flow_table_path.c
++++ b/net/netfilter/nf_flow_table_path.c
+@@ -89,6 +89,7 @@ static int nft_dev_fill_forward_path(struct net_device_path_ctx *ctx,
+ 
+ struct nft_forward_info {
+ 	const struct net_device *dev;
++	const struct net_device *upper_dev;
+ 	struct id {
+ 		__u16	id;
+ 		__be16	proto;
+@@ -139,6 +140,24 @@ static int nft_dev_path_info(struct net_device_path_stack *stack,
+ 			if (is_zero_ether_addr(info->h_source))
+ 				memcpy(info->h_source, path->dev->dev_addr, ETH_ALEN);
+ 
++			/* An ethernet device that forwards through another one, a
++			 * macvlan for instance, sits above the physical port.  Track
++			 * the topmost upper device so teardown still catches it when
++			 * it goes down.  Skip offloading when a bridge sits above it,
++			 * as FDB validation only walks VLANs up from out.ifidx.
++			 */
++			if (path->type == DEV_PATH_ETHERNET &&
++			    i + 1 < stack->num_paths) {
++				if (info->bridge_path)
++					goto err_out;
++				if (!info->upper_dev)
++					info->upper_dev = path->dev;
++			} else if ((path->type == DEV_PATH_VLAN ||
++				    path->type == DEV_PATH_PPPOE) &&
++				   !info->upper_dev) {
++				info->upper_dev = path->dev;
++			}
++
+ 			if (path->type == DEV_PATH_ETHERNET ||
+ 			    path->type == DEV_PATH_IEEE80211 ||
+ 			    path->type == DEV_PATH_DSA)
+@@ -355,6 +374,8 @@ static int nft_dev_forward_path(const struct nft_pktinfo *pkt,
+ 		route->tuple[!dir].in.ip_tun = info.ip_tun;
+ 
+ 	if (info.xmit_type == FLOW_OFFLOAD_XMIT_DIRECT) {
++		route->tuple[dir].out.upper_ifindex = info.upper_dev ?
++						      info.upper_dev->ifindex : 0;
+ 		memcpy(route->tuple[dir].out.h_source, info.h_source, ETH_ALEN);
+ 		memcpy(route->tuple[dir].out.h_dest, info.h_dest, ETH_ALEN);
+ 		route->tuple[dir].out.bridge_path = info.bridge_path;

@@ -1,0 +1,21 @@
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] netfilter: flowtable: push egress encapsulation innermost first
+
+encap[] is stored outermost first, so walking it forward emits the outer
+VLAN push before the inner one.  A driver that applies the actions in
+order then sends a double-tagged flow with its tags swapped.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
+index 4d39d9b68..dc935db81 100644
+--- a/net/netfilter/nf_flow_table_offload.c
++++ b/net/netfilter/nf_flow_table_offload.c
+@@ -914,7 +914,7 @@ nf_flow_rule_route_common(struct net *net, const struct flow_offload *flow,
+ 
+ 	other_tuple = &flow->tuplehash[!dir].tuple;
+ 
+-	for (i = 0; i < other_tuple->encap_num; i++) {
++	for (i = other_tuple->encap_num - 1; i >= 0; i--) {
+ 		struct flow_action_entry *entry;
+ 
+ 		if (other_tuple->in_vlan_ingress & BIT(i))

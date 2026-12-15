@@ -1,0 +1,32 @@
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] nvmem: add Realtek Taurus OTP controller driver
+
+Hook the Taurus OTP nvmem driver, provided via files-6.18, into the
+nvmem subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+diff --git a/drivers/nvmem/Kconfig b/drivers/nvmem/Kconfig
+index a4a8ac840..81f9acc9a 100644
+--- a/drivers/nvmem/Kconfig
++++ b/drivers/nvmem/Kconfig
+@@ -608,4 +608,11 @@ config NVMEM_QORIQ_EFUSE
+ 	  This driver can also be built as a module. If so, the module
+ 	  will be called nvmem_qoriq_efuse.
+ 
++config NVMEM_REALTEK_TAURUS_OTP
++	tristate "Realtek Taurus OTP nvmem"
++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
++	help
++	  One-time programmable memory of the Realtek Taurus SoCs, exposed
++	  through the SMC OTP service of the secure monitor.
++
+ endif # NVMEM
+diff --git a/drivers/nvmem/Makefile b/drivers/nvmem/Makefile
+index b9037c831..98bc6ef1f 100644
+--- a/drivers/nvmem/Makefile
++++ b/drivers/nvmem/Makefile
+@@ -106,3 +106,4 @@ obj-$(CONFIG_NVMEM_ZYNQMP)		+= nvmem_zynqmp_nvmem.o
+ nvmem_zynqmp_nvmem-y			:= zynqmp_nvmem.o
+ obj-$(CONFIG_NVMEM_QORIQ_EFUSE)		+= nvmem-qoriq-efuse.o
+ nvmem-qoriq-efuse-y			:= qoriq-efuse.o
++obj-$(CONFIG_NVMEM_REALTEK_TAURUS_OTP)	+= taurus-otp.o
