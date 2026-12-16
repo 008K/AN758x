@@ -314,6 +314,171 @@ def main() -> int:
         strict=args.strict,
     )
 
+    # 7. rtl9617c feed out-of-tree kmods: Linux 7.4 API compatibility
+    rtl_feed = root / "feeds/rtl9617c"
+    if rtl_feed.is_dir():
+        # 7a. rtl9617c-pe.c: hex2bin() and mac_pton() moved to <linux/hex.h> in Linux 7.3+
+        patch_file(
+            rtl_feed / "rtl9617c-pe-offload/kmod/rtl9617c-pe.c",
+            marker="#include <linux/hex.h>",
+            old="#include <linux/hrtimer.h>\n",
+            new="#include <linux/hex.h>\n#include <linux/hrtimer.h>\n",
+            desc="rtl9617c-pe-offload include <linux/hex.h> for Linux 7.4",
+            strict=args.strict,
+        )
+
+        # 7b. rtl9617c-dpi (dpi_parse.c): Linux 7.4 aes_encrypt() takes struct aes_enckey
+        patch_file(
+            rtl_feed / "luci-app-rtl9617c-qos-v2/kmod/dpi_parse.c",
+            marker="#include <linux/version.h>",
+            old="#include <crypto/aes.h>\n",
+            new="#include <linux/version.h>\n#include <crypto/aes.h>\n",
+            desc="rtl9617c-dpi include <linux/version.h> for Linux 7.4 AES API",
+            strict=args.strict,
+        )
+        patch_file(
+            rtl_feed / "luci-app-rtl9617c-qos-v2/kmod/dpi_parse.c",
+            marker="struct aes_enckey aes_ctx;",
+            old="\tstruct crypto_aes_ctx aes_ctx;\n",
+            new=(
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)\n"
+                "\tstruct aes_enckey aes_ctx;\n"
+                "#else\n"
+                "\tstruct crypto_aes_ctx aes_ctx;\n"
+                "#endif\n"
+            ),
+            desc="rtl9617c-dpi use struct aes_enckey on Linux 7.4",
+            strict=args.strict,
+        )
+        patch_file(
+            rtl_feed / "luci-app-rtl9617c-qos-v2/kmod/dpi_parse.c",
+            marker="aes_prepareenckey(&aes_ctx, hp, 16)",
+            old="\tif (aes_expandkey(&aes_ctx, hp, 16) != 0)\n",
+            new=(
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)\n"
+                "\tif (aes_prepareenckey(&aes_ctx, hp, 16) != 0)\n"
+                "#else\n"
+                "\tif (aes_expandkey(&aes_ctx, hp, 16) != 0)\n"
+                "#endif\n"
+            ),
+            desc="rtl9617c-dpi use aes_prepareenckey for QUIC HP on Linux 7.4",
+            strict=args.strict,
+        )
+        patch_file(
+            rtl_feed / "luci-app-rtl9617c-qos-v2/kmod/dpi_parse.c",
+            marker="aes_prepareenckey(&aes_ctx, key, 16)",
+            old="\tif (aes_expandkey(&aes_ctx, key, 16) != 0)\n",
+            new=(
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)\n"
+                "\tif (aes_prepareenckey(&aes_ctx, key, 16) != 0)\n"
+                "#else\n"
+                "\tif (aes_expandkey(&aes_ctx, key, 16) != 0)\n"
+                "#endif\n"
+            ),
+            desc="rtl9617c-dpi use aes_prepareenckey for QUIC payload on Linux 7.4",
+            strict=args.strict,
+        )
+
+        # 7c. openwrt-fttr: use OpenWrt native include/rust-package.mk so it works with
+        #     CONFIG_RUST_TOOLCHAIN_PREBUILT=y (feeds/packages rust-values.mk sets @!USE_RUST_TOOLCHAIN)
+        fttr_mk = rtl_feed / "openwrt-fttr/fttr/Makefile"
+        patch_file(
+            fttr_mk,
+            marker="include $(INCLUDE_DIR)/rust-package.mk",
+            old=(
+                "PKG_BUILD_DEPENDS:=rust/host\n"
+                "PKG_BUILD_PARALLEL:=1\n"
+            ),
+            new="PKG_BUILD_PARALLEL:=1\n",
+            desc="openwrt-fttr drop legacy rust/host build dep",
+            strict=args.strict,
+        )
+        patch_file(
+            fttr_mk,
+            marker="include $(INCLUDE_DIR)/rust-package.mk",
+            old="include $(TOPDIR)/feeds/packages/lang/rust/rust-package.mk\n",
+            new="include $(INCLUDE_DIR)/rust-package.mk\n",
+            desc="openwrt-fttr use native include/rust-package.mk",
+            strict=args.strict,
+        )
+        patch_file(
+            fttr_mk,
+            marker="DEPENDS:=$(RUST_PKG_DEPENDS)",
+            old="  DEPENDS:=$(RUST_ARCH_DEPENDS)",
+            new="  DEPENDS:=$(RUST_PKG_DEPENDS)",
+            desc="openwrt-fttr use RUST_PKG_DEPENDS",
+            strict=args.strict,
+        )
+        patch_file(
+            fttr_mk,
+            marker="$(CARGO) fetch --locked",
+            old="\t$(CARGO_PKG_VARS) cargo fetch --locked \\\n",
+            new="\t$(CARGO_PKG_VARS) $(CARGO) fetch --locked \\\n",
+            desc="openwrt-fttr use OpenWrt $(CARGO) for cargo fetch",
+            strict=args.strict,
+        )
+
+        # 7d. rtl9617c-pon-control: wire into OpenWrt native rust-values.mk so cargo uses
+        #     the prebuilt toolchain + libstd-rust target sysroot reliably
+        pon_mk = rtl_feed / "rtl9617c-pon-control/Makefile"
+        patch_file(
+            pon_mk,
+            marker="include $(INCLUDE_DIR)/rust-values.mk",
+            old="include $(INCLUDE_DIR)/package.mk\n",
+            new=(
+                "include $(INCLUDE_DIR)/package.mk\n"
+                "include $(INCLUDE_DIR)/rust-values.mk\n"
+                "PKG_BUILD_DEPENDS += $(RUST_PKG_BUILD_DEPENDS)\n"
+            ),
+            desc="rtl9617c-pon-control include rust-values.mk and RUST_PKG_BUILD_DEPENDS",
+            strict=args.strict,
+        )
+        patch_file(
+            pon_mk,
+            marker="$(CARGO_PKG_CONFIG_VARS)",
+            old=(
+                "\t@test -x \"$(RTL9617C_CARGO)\" || { \\\n"
+                "\t\techo \"ERROR: Rust cargo not found (checked staging_dir, ~/.cargo/bin, PATH); install rustup + $(RTL9617C_RUST_TARGET) or pass RTL9617C_CARGO=...\" >&2; \\\n"
+                "\t\texit 1; \\\n"
+                "\t}\n"
+                "\tcd $(PKG_BUILD_DIR)/omci && RUSTC=\"$(dir $(RTL9617C_CARGO))rustc\" \\\n"
+                "\t\tRUSTFLAGS=\"-C target-cpu=$(RTL9617C_RUST_CPU)\" $(RTL9617C_CARGO) build --release --locked \\\n"
+                "\t\t--target $(RTL9617C_RUST_TARGET)\n"
+            ),
+            new=(
+                "\tcd $(PKG_BUILD_DIR)/omci && $(CARGO_PKG_CONFIG_VARS) \\\n"
+                "\t\tRUSTFLAGS=\"$(CARGO_RUSTFLAGS) -C target-cpu=$(RTL9617C_RUST_CPU)\" \\\n"
+                "\t\t$(CARGO) build --release --locked --target $(RTL9617C_RUST_TARGET)\n"
+            ),
+            desc="rtl9617c-pon-control build OMCI staticlib with OpenWrt Rust sysroot",
+            strict=args.strict,
+        )
+
+        # 7e. luci-app-rtl9617c-iptv-v2: rtp2httpd and msd_lite exist in ImmortalWrt
+        #     packages feed but not official OpenWrt packages; iptv-v2 already ships
+        #     its built-in rtl9617c-iptv-msd (default backend) + udpxy + omcproxy and
+        #     probes /usr/bin/{rtp2httpd,msd_lite} dynamically at runtime.
+        patch_file(
+            rtl_feed / "luci-app-rtl9617c-iptv-v2/Makefile",
+            marker="+rtl9617c-iptv-m2u-joiner +rtl9617c-iptv-msd +udpxy",
+            old="    +rtl9617c-iptv-m2u-joiner +rtl9617c-iptv-msd +rtp2httpd +msd_lite +udpxy \\\n",
+            new="    +rtl9617c-iptv-m2u-joiner +rtl9617c-iptv-msd +udpxy \\\n",
+            desc="luci-app-rtl9617c-iptv-v2 drop ImmortalWrt-only rtp2httpd/msd_lite DEPENDS",
+            strict=args.strict,
+        )
+
+    # 7f. rtl9617c_toys: restore missing BuildPackage signature on luci-app-rtl9617c-client-stats
+    toys_cs_mk = root / "feeds/rtl9617c_toys/luci-app-rtl9617c-client-stats/Makefile"
+    if toys_cs_mk.is_file():
+        patch_file(
+            toys_cs_mk,
+            marker="# call BuildPackage",
+            old="include $(TOPDIR)/feeds/luci/luci.mk\n",
+            new="include $(TOPDIR)/feeds/luci/luci.mk\n\n# call BuildPackage - OpenWrt buildroot signature\n",
+            desc="luci-app-rtl9617c-client-stats add OpenWrt BuildPackage signature",
+            strict=args.strict,
+        )
+
     return 0
 
 

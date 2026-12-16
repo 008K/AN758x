@@ -1,0 +1,200 @@
+From: Fall Fall <fallfx@outlook.com>
+Subject: [PATCH] wifi: ath12k: DT dual-MAC/CCA traits, RX refill alignment, and recovery fixes
+
+Support ZTE DT dual-MAC fallback aliases (qcom,ath12k-dualmac-fallback and
+qcom,dual-mac-fallback) alongside qcom,split-phy, apply DT 2.4 GHz CCA
+threshold override, fix RX refill skb_reserve alignment, refresh AP start
+parameters from link_conf, and harden WMI/CE/MHI state across firmware
+recovery on Linux 7.4 / backports-7.2.
+
+Signed-off-by: Fall Fall <fallfx@outlook.com>
+---
+--- a/drivers/net/wireless/ath/ath12k/ce.c
++++ b/drivers/net/wireless/ath/ath12k/ce.c
+@@ -434,6 +434,9 @@
+ 	u8 byte_swap_data = 0;
+ 	int num_used;
+ 
++	if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ab->dev_flags))
++		return -ESHUTDOWN;
++
+ 	/* Check if some entries could be regained by handling tx completion if
+ 	 * the CE has interrupts disabled and the used entries is more than the
+ 	 * defined usage threshold.
+@@ -456,9 +459,6 @@
+ 			ath12k_ce_poll_send_completed(ab, pipe->pipe_num);
+ 	}
+ 
+-	if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ab->dev_flags))
+-		return -ESHUTDOWN;
+-
+ 	spin_lock_bh(&ab->ce.ce_lock);
+ 
+ 	write_index = pipe->src_ring->write_index;
+--- a/drivers/net/wireless/ath/ath12k/core.c
++++ b/drivers/net/wireless/ath/ath12k/core.c
+@@ -981,6 +981,7 @@
+ 		goto err_reo_cleanup;
+ 	}
+ 
++	set_bit(ATH12K_FLAG_WMI_READY, &ab->dev_flags);
+ 	/* put hardware to DBS mode */
+ 	if (ab->hw_params->single_pdev_only) {
+ 		ret = ath12k_wmi_set_hw_mode(ab, WMI_HOST_HW_MODE_DBS);
+@@ -1354,6 +1355,7 @@
+ 		goto err_firmware_stop;
+ 	}
+ 
++	clear_bit(ATH12K_FLAG_CRASH_FLUSH, &ab->dev_flags);
+ 	mutex_lock(&ag->mutex);
+ 	mutex_lock(&ab->core_lock);
+ 
+@@ -1427,8 +1429,6 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	clear_bit(ATH12K_FLAG_CRASH_FLUSH, &ab->dev_flags);
+-
+ 	ret = ath12k_core_qmi_firmware_ready(ab);
+ 	if (ret)
+ 		goto err_hal_srng_deinit;
+@@ -1510,6 +1510,7 @@
+ 	struct ath12k_hw *ah;
+ 	int i, j;
+ 
++	clear_bit(ATH12K_FLAG_WMI_READY, &ab->dev_flags);
+ 	spin_lock_bh(&ab->base_lock);
+ 	ab->stats.fw_crash_counter++;
+ 	spin_unlock_bh(&ab->base_lock);
+--- a/drivers/net/wireless/ath/ath12k/core.h
++++ b/drivers/net/wireless/ath/ath12k/core.h
+@@ -282,6 +282,7 @@
+ 	ATH12K_FLAG_QMI_FW_READY_COMPLETE,
+ 	ATH12K_FLAG_FTM_SEGMENTED,
+ 	ATH12K_FLAG_FIXED_MEM_REGION,
++	ATH12K_FLAG_WMI_READY,
+ };
+ 
+ struct ath12k_tx_conf {
+--- a/drivers/net/wireless/ath/ath12k/dp_rx.c
++++ b/drivers/net/wireless/ath/ath12k/dp_rx.c
+@@ -121,9 +121,9 @@
+ 
+ 		if (!IS_ALIGNED((unsigned long)skb->data,
+ 				DP_RX_BUFFER_ALIGN_SIZE)) {
+-			skb_pull(skb,
+-				 PTR_ALIGN(skb->data, DP_RX_BUFFER_ALIGN_SIZE) -
+-				 skb->data);
++			skb_reserve(skb,
++				    PTR_ALIGN(skb->data, DP_RX_BUFFER_ALIGN_SIZE) -
++				    skb->data);
+ 		}
+ 
+ 		paddr = dma_map_single(dp->dev, skb->data,
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -7,6 +7,7 @@
+ #include <net/mac80211.h>
+ #include <net/cfg80211.h>
+ #include <linux/etherdevice.h>
++#include <linux/of.h>
+ 
+ #include "mac.h"
+ #include "core.h"
+@@ -9788,6 +9789,28 @@
+ 		goto err;
+ 	}
+ 
++	if (pdev->cap.supported_bands == WMI_HOST_WLAN_2GHZ_CAP &&
++	    ab->fw_mode == ATH12K_FIRMWARE_MODE_NORMAL && ab->dev->of_node) {
++		s32 cca_threshold;
++
++		if (!of_property_read_s32(ab->dev->of_node,
++					  "qcom,ath12k-2ghz-cca-threshold",
++					  &cca_threshold)) {
++			ret = ath12k_wmi_pdev_set_param(ar,
++							WMI_PDEV_PARAM_CCA_THRESHOLD,
++							(u32)cca_threshold,
++							pdev->pdev_id);
++			if (ret)
++				ath12k_warn(ab,
++					    "pdev %u: failed to set DT 2.4 GHz CCA threshold %d: %d\n",
++					    pdev->pdev_id, cca_threshold, ret);
++			else
++				ath12k_info(ab,
++					    "pdev %u: applied DT 2.4 GHz CCA threshold %d\n",
++					    pdev->pdev_id, cca_threshold);
++		}
++	}
++
+ 	ar->num_started_vdevs = 0;
+ 	ar->num_created_vdevs = 0;
+ 	ar->num_peers = 0;
+@@ -11391,9 +11414,16 @@
+ 	}
+ 
+ 	if (ahvif->vdev_type == WMI_VDEV_TYPE_AP) {
+-		arg.ssid = ahvif->u.ap.ssid;
+-		arg.ssid_len = ahvif->u.ap.ssid_len;
+-		arg.hidden_ssid = ahvif->u.ap.hidden_ssid;
++		arg.dtim_period = link_conf->dtim_period;
++		arg.bcn_intval = link_conf->beacon_int;
++		arg.ssid = ahvif->vif->cfg.ssid;
++		arg.ssid_len = ahvif->vif->cfg.ssid_len;
++		arg.hidden_ssid = link_conf->hidden_ssid;
++		ath12k_dbg(ab, ATH12K_DBG_MAC,
++			   "mac AP start beacon %u dtim %u ssid_len %u cached %u/%u/%u\n",
++			   arg.bcn_intval, arg.dtim_period, arg.ssid_len,
++			   arvif->beacon_interval, arvif->dtim_period,
++			   ahvif->u.ap.ssid_len);
+ 
+ 		/* For now allow DFS for AP mode */
+ 		arg.chan_radar = !!(chandef->chan->flags & IEEE80211_CHAN_RADAR);
+--- a/drivers/net/wireless/ath/ath12k/mhi.c
++++ b/drivers/net/wireless/ath/ath12k/mhi.c
+@@ -210,8 +210,12 @@
+ 		board_id = u32_get_bits(board_id, OTP_BOARD_ID_MASK);
+ 
+ 		if (!board_id || (board_id == OTP_INVALID_BOARD_ID)) {
+-			dualmac = ab->hw_rev == ATH12K_HW_QCN9274_HW20 &&
+-				  device_property_read_bool(ab->dev, "qcom,split-phy");
++			dualmac = (ab->hw_rev == ATH12K_HW_QCN9274_HW20 &&
++				   device_property_read_bool(ab->dev, "qcom,split-phy")) ||
++				  device_property_read_bool(ab->dev,
++							    "qcom,ath12k-dualmac-fallback") ||
++				  device_property_read_bool(ab->dev,
++							    "qcom,dual-mac-fallback");
+ 			ath12k_dbg(ab, ATH12K_DBG_BOOT,
+ 				   "invalid OTP, selecting %s-mac\n",
+ 				   dualmac ? "dual" : "single");
+@@ -511,6 +515,8 @@
+ 	 */
+ 	if (is_suspend)
+ 		ath12k_mhi_set_state(ab_pci, ATH12K_MHI_POWER_OFF_KEEP_DEV);
++	else if (test_bit(ATH12K_FLAG_QMI_FAIL, &ab_pci->ab->dev_flags))
++		ath12k_mhi_set_state(ab_pci, ATH12K_MHI_FORCE_POWER_OFF);
+ 	else
+ 		ath12k_mhi_set_state(ab_pci, ATH12K_MHI_POWER_OFF);
+ 
+--- a/drivers/net/wireless/ath/ath12k/wmi.c
++++ b/drivers/net/wireless/ath/ath12k/wmi.c
+@@ -382,6 +382,11 @@
+ 	struct wmi_cmd_hdr *cmd_hdr;
+ 	int ret;
+ 
++	if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ab->dev_flags) ||
++	    (cmd_id != WMI_INIT_CMDID &&
++	     !test_bit(ATH12K_FLAG_WMI_READY, &ab->dev_flags)))
++		return -ESHUTDOWN;
++
+ 	if (!skb_push(skb, sizeof(struct wmi_cmd_hdr)))
+ 		return -ENOMEM;
+ 
+@@ -10722,6 +10727,7 @@
+ {
+ 	int i;
+ 
++	clear_bit(ATH12K_FLAG_WMI_READY, &ab->dev_flags);
+ 	/* TODO: Deinit wmi resource specific to SOC as required */
+ 
+ 	for (i = 0; i < ab->htc.wmi_ep_count; i++)

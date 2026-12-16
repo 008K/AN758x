@@ -704,9 +704,9 @@ $(eval $(call KernelPackage,crypto-md5))
 define KernelPackage/crypto-michael-mic
   TITLE:=Michael MIC keyed digest CryptoAPI module
   DEPENDS:=+kmod-crypto-hash
-  KCONFIG:=CONFIG_CRYPTO_MICHAEL_MIC
-  FILES:=$(LINUX_DIR)/crypto/michael_mic.ko
-  AUTOLOAD:=$(call AutoLoad,09,michael_mic)
+  KCONFIG:=CONFIG_CRYPTO_MICHAEL_MIC@lt7.4
+  FILES:=$(LINUX_DIR)/crypto/michael_mic.ko@lt7.4
+  AUTOLOAD:=$(call AutoLoad,09,michael_mic@lt7.4)
   $(call AddDepends/crypto)
 endef
 

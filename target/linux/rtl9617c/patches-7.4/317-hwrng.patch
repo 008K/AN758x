@@ -1,0 +1,33 @@
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] hwrng: add Realtek Taurus TRNG driver
+
+Hook the Taurus true random number generator driver, provided via
+files-6.18, into the hwrng subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+diff --git a/drivers/char/hw_random/Kconfig b/drivers/char/hw_random/Kconfig
+index d3108991c..b282fc57b 100644
+--- a/drivers/char/hw_random/Kconfig
++++ b/drivers/char/hw_random/Kconfig
+@@ -648,6 +648,12 @@ config HW_RANDOM_QCOM
+ 	  To compile this driver as a module, choose M here. The
+ 	  module will be called qcom-rng. If unsure, say N.
+ 
++config HW_RANDOM_REALTEK_TAURUS
++	tristate "Realtek Taurus TRNG"
++	depends on HW_RANDOM && ARCH_REALTEK_TAURUS
++	help
++	  True random number generator of the Realtek Taurus SoCs.
++
+ endif # HW_RANDOM
+ 
+ config UML_RANDOM
+diff --git a/drivers/char/hw_random/Makefile b/drivers/char/hw_random/Makefile
+index 8fce2aa6c..820332212 100644
+--- a/drivers/char/hw_random/Makefile
++++ b/drivers/char/hw_random/Makefile
+@@ -55,3 +55,4 @@ obj-$(CONFIG_HW_RANDOM_ROCKCHIP) += rockchip-rng.o
+ obj-$(CONFIG_HW_RANDOM_JH7110) += jh7110-trng.o
+ obj-$(CONFIG_HW_RANDOM_XILINX) += xilinx-trng.o
+ obj-$(CONFIG_HW_RANDOM_QCOM) += qcom-rng.o
++obj-$(CONFIG_HW_RANDOM_REALTEK_TAURUS) += taurus-trng.o

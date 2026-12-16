@@ -1,0 +1,34 @@
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] PCI: dwc: add Realtek Taurus PCIe host controller driver
+
+Hook the Taurus DesignWare based PCIe host controller driver,
+provided via files-6.18, into the PCI subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+diff --git a/drivers/pci/controller/dwc/Kconfig b/drivers/pci/controller/dwc/Kconfig
+index 0a0d56fcf..58ed15056 100644
+--- a/drivers/pci/controller/dwc/Kconfig
++++ b/drivers/pci/controller/dwc/Kconfig
+@@ -392,6 +392,13 @@ config PCIE_ROCKCHIP_DW_EP
+ 	  Enables support for the DesignWare PCIe controller in the
+ 	  Rockchip SoC (except RK3399) to work in endpoint mode.
+ 
++config PCIE_REALTEK_TAURUS
++	bool "Realtek Taurus PCIe host controller"
++	depends on PCI && OF && ARCH_REALTEK_TAURUS
++	select PCIE_DW_HOST
++	help
++	  DesignWare based PCIe host controller of the Realtek Taurus SoCs.
++
+ config PCI_EXYNOS
+ 	tristate "Samsung Exynos PCIe controller"
+ 	depends on ARCH_EXYNOS || COMPILE_TEST
+diff --git a/drivers/pci/controller/dwc/Makefile b/drivers/pci/controller/dwc/Makefile
+index d4f88cfc6..c8de1b187 100644
+--- a/drivers/pci/controller/dwc/Makefile
++++ b/drivers/pci/controller/dwc/Makefile
+@@ -61,3 +61,4 @@ obj-$(CONFIG_ARM64) += pcie-hisi.o
+ obj-$(CONFIG_ARM64) += pcie-tegra194-acpi.o
+ endif
+ endif
++obj-$(CONFIG_PCIE_REALTEK_TAURUS) += pcie-taurus.o

@@ -1,0 +1,45 @@
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] net: skbuff: add RTL9617C bridge frame skb extension
+
+Add a CONFIG_RTL9617C_SKB_EXT skb extension carrying the RTL9617C
+bridge frame metadata attached by the FE hardware bridge.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+diff --git a/include/linux/skbuff.h b/include/linux/skbuff.h
+index dcfed6fb6..813d46206 100644
+--- a/include/linux/skbuff.h
++++ b/include/linux/skbuff.h
+@@ -5053,6 +5053,9 @@ enum skb_ext_id {
+ #if IS_ENABLED(CONFIG_INET_PSP)
+ 	SKB_EXT_PSP,
+ #endif
++#ifdef CONFIG_RTL9617C_SKB_EXT
++	SKB_EXT_RTL9617C_BRIDGE,
++#endif
+ #if IS_ENABLED(CONFIG_CAN)
+ 	SKB_EXT_CAN,
+ #endif
+diff --git a/net/core/skbuff.c b/net/core/skbuff.c
+index 62be0992a..e7918152e 100644
+--- a/net/core/skbuff.c
++++ b/net/core/skbuff.c
+@@ -35,6 +35,9 @@
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
+ #include <linux/module.h>
++#ifdef CONFIG_RTL9617C_SKB_EXT
++#include <linux/soc/realtek/rtl9617c-bridge.h>
++#endif
+ #include <linux/types.h>
+ #include <linux/kernel.h>
+ #include <linux/mm.h>
+@@ -5317,6 +5320,9 @@ static const u8 skb_ext_type_len[] = {
+ #if IS_ENABLED(CONFIG_CAN)
+ 	[SKB_EXT_CAN] = SKB_EXT_CHUNKSIZEOF(struct can_skb_ext),
+ #endif
++#ifdef CONFIG_RTL9617C_SKB_EXT
++	[SKB_EXT_RTL9617C_BRIDGE] = SKB_EXT_CHUNKSIZEOF(struct rtl9617c_bridge_frame),
++#endif
+ };
+ 
+ static __always_inline __no_profile unsigned int skb_ext_total_length(void)

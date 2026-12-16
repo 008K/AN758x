@@ -1,0 +1,93 @@
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] netfilter: serialize flowtable work admission and retirement
+
+Do not queue new hardware offload work once hardware deletion has
+started, and serialize retirement with pending asynchronous workers.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
+index c9721aad9..87b86229e 100644
+--- a/net/netfilter/nf_flow_table_core.c
++++ b/net/netfilter/nf_flow_table_core.c
+@@ -381,7 +381,8 @@ void flow_offload_refresh(struct nf_flowtable *flow_table,
+ 		return;
+ 
+ 	if (likely(!nf_flowtable_hw_offload(flow_table)) ||
+-	    test_bit(NF_FLOW_CLOSING, &flow->flags))
++	    test_bit(NF_FLOW_CLOSING, &flow->flags) ||
++	    test_bit(NF_FLOW_HW_DYING, &flow->flags))
+ 		return;
+ 
+ 	if (test_bit(NF_FLOW_HW, &flow->flags))
+@@ -619,7 +620,8 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+ {
+ 	bool teardown;
+ 
+-	if (test_bit(NF_FLOW_PENDING, &flow->flags))
++	/* A queued worker owns the flow until it publishes its updates. */
++	if (test_bit_acquire(NF_FLOW_PENDING, &flow->flags))
+ 		return;
+ 
+ 	teardown = test_bit(NF_FLOW_TEARDOWN, &flow->flags);
+@@ -639,8 +641,15 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+ 		if (test_bit(NF_FLOW_HW, &flow->flags)) {
+ 			if (!test_bit(NF_FLOW_HW_DYING, &flow->flags))
+ 				nf_flow_offload_del(flow_table, flow);
+-			else if (test_bit(NF_FLOW_HW_DEAD, &flow->flags))
++			else if (test_bit(NF_FLOW_HW_DEAD, &flow->flags) &&
++				 !test_and_set_bit(NF_FLOW_PENDING,
++						   &flow->flags)) {
++				/* Exclude late work, including pre-unlink RCU
++				 * readers.  Retirement keeps PENDING set
++				 * through the RCU free.
++				 */
+ 				flow_offload_del(flow_table, flow);
++			}
+ 		} else {
+ 			flow_offload_del(flow_table, flow);
+ 		}
+@@ -648,7 +657,8 @@ static void nf_flow_offload_gc_step(struct nf_flowtable *flow_table,
+ 		   test_bit(NF_FLOW_HW, &flow->flags) &&
+ 		   !test_bit(NF_FLOW_HW_DYING, &flow->flags)) {
+ 		nf_flow_offload_del(flow_table, flow);
+-	} else if (test_bit(NF_FLOW_HW, &flow->flags)) {
++	} else if (test_bit(NF_FLOW_HW, &flow->flags) &&
++		   !test_bit(NF_FLOW_HW_DYING, &flow->flags)) {
+ 		nf_flow_offload_stats(flow_table, flow);
+ 	}
+ }
+diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
+index ef97cda28..2358d9099 100644
+--- a/net/netfilter/nf_flow_table_offload.c
++++ b/net/netfilter/nf_flow_table_offload.c
+@@ -1200,8 +1200,11 @@ static void flow_offload_work_handler(struct work_struct *work)
+ 		default:
+ 			WARN_ON_ONCE(1);
+ 	}
+-	smp_mb__before_atomic();
+-	clear_bit(NF_FLOW_PENDING, &offload->flow->flags);
++	/* Publish worker updates (including NF_FLOW_HW_DEAD) before handing
++	 * ownership back to GC; this must be the worker's final access to
++	 * offload->flow.
++	 */
++	clear_bit_unlock(NF_FLOW_PENDING, &offload->flow->flags);
+ 
+ 	kfree(offload);
+ }
+@@ -1231,9 +1234,15 @@ nf_flow_offload_work_alloc(struct nf_flowtable *flowtable,
+ 	if (test_and_set_bit(NF_FLOW_PENDING, &flow->flags))
+ 		return NULL;
+ 
++	/* Recheck after acquiring ownership: hardware deletion is terminal. */
++	if (test_bit(NF_FLOW_HW_DYING, &flow->flags)) {
++		clear_bit_unlock(NF_FLOW_PENDING, &flow->flags);
++		return NULL;
++	}
++
+ 	offload = kmalloc_obj(struct flow_offload_work, GFP_ATOMIC);
+ 	if (!offload) {
+-		clear_bit(NF_FLOW_PENDING, &flow->flags);
++		clear_bit_unlock(NF_FLOW_PENDING, &flow->flags);
+ 		return NULL;
+ 	}
+ 
